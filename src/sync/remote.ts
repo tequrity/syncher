@@ -211,12 +211,14 @@ export class RemoteStore {
 
 	// ---------------- journal ----------------
 
-	/** Starts a fresh journal file for this session and drops our older ones. */
+	/** Starts a fresh journal file for this session; the last one holding events stays for slow readers. */
 	async startJournal(): Promise<void> {
 		const dir = `${this.meta}/journal`;
-		for (const e of await this.sftp.readdir(dir)) {
-			if (e.name.startsWith(this.deviceId + '.')) await this.sftp.remove(`${dir}/${e.name}`).catch(() => undefined);
-		}
+		const used = (await this.sftp.readdir(dir))
+			.filter((e) => e.name.startsWith(this.deviceId + '.') && (e.attrs.size ?? 0) > 0)
+			.map((e) => e.name)
+			.sort((a, b) => a.length - b.length || a.localeCompare(b));
+		this.journalName = used.pop() ?? '';
 		await this.rotateJournal();
 	}
 

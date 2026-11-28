@@ -9,6 +9,24 @@ and a section of this file; `npm run release` refuses to build when they disagre
 shown in the plugin settings header ("Obsyncher vX.Y.Z") and in the status bar tooltip, and every device
 publishes its version so the others can see it under "Devices seen on the server".
 
+## [0.3.1] — 2026-11-29
+
+### Fixed
+- A note edited or created while a sync was running could be overwritten by the older state seen at its start.
+- **Permanent save:** a recreated note in a kept folder could be moved to `.old` and then deleted on the server;
+  several new files under one kept folder could fail to arrive; renaming a folder brought kept (deleted) files back
+  on every device; parallel saves could lose the list of kept files.
+- Deleting a folder removed server files that this device only excluded from sync. They are now left alone.
+- A change could stay unseen by other devices when the sender reconnected before they read it.
+- A lost connection while the mass-deletion question was open could stop automatic reconnection, and a late answer
+  could apply an outdated list of deletions.
+- Sync stopped silently when only the SFTP channel closed.
+- Exclude patterns with `**/` now also match at zero folder depth (`**/*.tmp` excludes `a.tmp`).
+
+### Changed
+- Build: the `builtin-modules` package (flagged by the directory review) replaced with Node's own module list;
+  development dependencies updated.
+
 ## [0.3.0] — 2026-09-29
 
 **Renamed from Obsyncher to Syncher** (plugin id `syncher`): the Obsidian directory rejects plugin names that contain

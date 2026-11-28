@@ -98,7 +98,7 @@ export interface SyncCallbacks {
 	onStatus?(s: SyncStatus, detail?: string): void;
 	log?(msg: string): void;
 	/** Asked before a full sync deletes many files. Return false to merge without deleting. */
-	confirmMassDelete?(side: 'local' | 'remote', count: number, total: number): Promise<boolean>;
+	confirmMassDelete?(side: 'local' | 'remote', count: number, total: number, signal?: AbortSignal): Promise<boolean>;
 	/**
 	 * Items that could not be synced (invalid name on this OS, permission denied, case clash…).
 	 * Called after every sync pass that hit problems; the rest of the vault is synced regardless.

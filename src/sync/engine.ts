@@ -35,7 +35,11 @@ interface LocalInfo {
 interface Task {
 	key: string;
 	run: () => Promise<void>;
+	/** settles whoever waits for a task that will never run */
+	cancel?: (err: Error) => void;
 }
+
+const disconnected = (): Error => new Error('disconnected');
 
 const HEARTBEAT_EVERY_MS = 15000;
 /** Files reconciled in parallel during a scan: each one costs several SFTP round trips, which
@@ -70,6 +74,8 @@ export class SyncEngine {
 	private saveTimer?: number;
 	private stateDirty = false;
 	private noDeletes = false;
+	/** aborted when the current connection goes away */
+	private connection = new AbortController();
 	/** items that currently cannot be synced: path -> reason */
 	private problems = new Map<string, string>();
 	private reported = new Set<string>();
@@ -191,8 +197,12 @@ export class SyncEngine {
 	detach(): void {
 		this.remote = undefined;
 		this.needsFullSync = true;
+		const dropped = this.queue;
 		this.queue = [];
 		this.queued.clear();
+		this.connection.abort();
+		this.connection = new AbortController();
+		for (const t of dropped) t.cancel?.(disconnected());
 	}
 
 	async flush(): Promise<void> {
@@ -305,6 +315,7 @@ export class SyncEngine {
 		return new Promise((resolve, reject) => {
 			this.queue.push({
 				key,
+				cancel: reject,
 				run: () =>
 					run().then(resolve, (e: unknown) => {
 						const err = e instanceof Error ? e : new Error(String(e));
@@ -383,14 +394,13 @@ export class SyncEngine {
 		return this.remote;
 	}
 
-	/** The ignored path covering `p` (itself or an ancestor), if any. */
+	/** The outermost ignored path covering `p` (an ancestor or itself), if any. */
 	private ignoredRoot(p: string): string | undefined {
 		if (!this.ignore.size) return undefined;
-		let cur = p;
-		for (;;) {
-			if (this.ignore.has(cur)) return cur;
-			if (!cur.includes('/')) return undefined;
-			cur = parentOf(cur);
+		let found: string | undefined;
+		for (let cur = p; ; cur = parentOf(cur)) {
+			if (this.ignore.has(cur)) found = cur;
+			if (!cur.includes('/')) return found;
 		}
 	}
 
@@ -400,13 +410,46 @@ export class SyncEngine {
 	}
 
 	private async replaceIgnore(from: string, to: string): Promise<void> {
-		for (const x of [...this.ignore]) {
-			if (isUnder(x, from)) {
-				this.ignore.delete(x);
-				this.ignore.add(rebase(x, from, to));
-			}
+		const under = [...this.ignore].filter((x) => isUnder(x, from));
+		if (!under.length) return;
+		for (const x of under) {
+			this.ignore.delete(x);
+			this.ignore.add(rebase(x, from, to));
 		}
 		await this.persist.saveIgnore(this.ignoreList);
+	}
+
+	/** Moves the ignore entries of everything *inside* a renamed folder (not the folder's own entry). */
+	private async rebaseIgnoredChildren(from: string, to: string): Promise<void> {
+		const inside = [...this.ignore].filter((x) => x !== from && isUnder(x, from));
+		for (const x of inside) await this.replaceIgnore(x, rebase(x, from, to));
+	}
+
+	/**
+	 * Rule: a kept (Permanent save) item collides with an incoming remote one -> rename the kept
+	 * one to *-N.old (still ignored) so the remote item can take its place. Exclusive: parallel
+	 * scan workers may meet the same kept folder.
+	 */
+	private releaseKept(path: string): Promise<void> {
+		return this.createLock(async () => {
+			const ign = this.ignoredRoot(path);
+			if (!ign) return;
+			// synced files inside the kept item move away with it: forget their base, or the next
+			// pass would take their absence for a local deletion and delete them on the server
+			for (const table of [this.state.files, this.state.folders] as Record<string, unknown>[])
+				for (const p of Object.keys(table)) if (isUnder(p, ign)) delete table[p];
+			this.markDirty();
+			const kept = await this.local.stat(ign);
+			if (kept) {
+				const target = await this.freeOldName(ign, kept.type === 'folder');
+				await this.local.rename(ign, target);
+				await this.replaceIgnore(ign, target);
+				this.log(`kept ${ign} renamed to ${target} (incoming remote ${path})`);
+			} else {
+				for (const x of [...this.ignore]) if (isUnder(x, ign)) this.ignore.delete(x);
+				await this.persist.saveIgnore(this.ignoreList);
+			}
+		});
 	}
 
 	private async freeOldName(p: string, isFolder: boolean): Promise<string> {
@@ -457,13 +500,21 @@ export class SyncEngine {
 			this.markDirty();
 			return 'none';
 		}
-		if (L) await this.local.write(path, data, stat.mtime * 1000);
-		// new local path: re-check the case clash and create atomically (scans download in parallel)
-		else
-			await this.createLock(async () => {
-				await this.assertNoCaseClash(path);
-				await this.local.write(path, data, stat.mtime * 1000);
-			});
+		// the user may have typed (or created the file) while it was being fetched: never overwrite that
+		const write = async (): Promise<boolean> => {
+			const now = await this.local.stat(path);
+			if (L ? !now || now.mtime !== L.stat.mtime || now.size !== L.stat.size : !!now) return false;
+			await this.local.write(path, data, stat.mtime * 1000);
+			return true;
+		};
+		const written = L
+			? await write()
+			: // new local path: re-check the case clash and create atomically (scans download in parallel)
+				await this.createLock(async () => {
+					await this.assertNoCaseClash(path);
+					return write();
+				});
+		if (!written) return this.reconcileFile(path); // decide again with the current content
 		const st = await this.local.stat(path);
 		this.state.files[path] = { h, lm: st?.mtime ?? stat.mtime * 1000, ls: st?.size ?? data.length, rm: stat.mtime, rs: stat.size };
 		this.markDirty();
@@ -485,39 +536,33 @@ export class SyncEngine {
 	// ---------------------------------------------------------------- reconcile: files
 
 	/**
-	 * Three-way reconcile of a single file. `pre` carries already-known stats
-	 * (from a scan) to avoid extra round trips; `hint` comes from a journal event.
+	 * Three-way reconcile of a single file. `pre` carries the remote stats of a scan: they are
+	 * trusted only to skip an unchanged file, anything that gets transferred or deleted is
+	 * stat-ed again (a scan takes minutes on a phone). `hint` comes from a journal event.
 	 */
 	async reconcileFile(
 		path: string,
-		pre?: { L?: LocalStat | null; R?: RemoteStat | null },
+		pre?: { R?: RemoteStat | null },
 		hint?: { hash?: string; deletedAt?: number },
 	): Promise<Outcome> {
 		if (this.filter.excluded(path)) return 'none';
 		let R = pre?.R !== undefined ? pre.R : await this.r.stat(path);
 		if (R && R.type !== 'file') R = null;
 
-		const ign = this.ignoredRoot(path);
-		if (ign) {
+		if (this.ignoredRoot(path)) {
 			if (!R) return 'none';
-			// Rule: a kept (Permanent save) item collides with an incoming remote one ->
-			// rename the kept one to *-N.old (still ignored) and accept the remote file.
-			const lst = await this.local.stat(ign);
-			if (lst) {
-				const target = await this.freeOldName(ign, lst.type === 'folder');
-				await this.local.rename(ign, target);
-				await this.replaceIgnore(ign, target);
-				this.log(`kept ${ign} renamed to ${target} (incoming remote ${path})`);
-			} else {
-				this.ignore.delete(ign);
-				await this.persist.saveIgnore(this.ignoreList);
-			}
-			return this.download(path, null);
+			await this.releaseKept(path);
+			return this.reconcileFile(path, undefined, hint);
 		}
 
-		const Lst = pre?.L !== undefined ? pre.L : await this.local.stat(path);
+		const Lst = await this.local.stat(path);
 		if (Lst && Lst.type !== 'file') return 'none';
 		const L = Lst ? await this.localInfo(path, Lst) : null;
+		if (pre?.R !== undefined) {
+			const e = this.state.files[path];
+			const unchanged = !!(e && L && R && L.hash === e.h && R.mtime === e.rm && R.size === e.rs);
+			if (!unchanged) return this.reconcileFile(path, undefined, hint);
+		}
 		let E: FileEntry | undefined = this.state.files[path];
 		if (E && L && E.lm === -1 && E.h === L.hash) {
 			E.lm = L.stat.mtime;
@@ -595,20 +640,9 @@ export class SyncEngine {
 		let L = pre?.L !== undefined ? pre.L : await this.local.stat(path);
 		if (L && L.type !== 'folder') L = null;
 
-		const ign = this.ignoredRoot(path);
-		if (ign) {
+		if (this.ignoredRoot(path)) {
 			if (!R) return 'none';
-			if (L || ign !== path) {
-				const lst = await this.local.stat(ign);
-				if (lst) {
-					const target = await this.freeOldName(ign, lst.type === 'folder');
-					await this.local.rename(ign, target);
-					await this.replaceIgnore(ign, target);
-				}
-			} else {
-				this.ignore.delete(ign);
-				await this.persist.saveIgnore(this.ignoreList);
-			}
+			await this.releaseKept(path);
 			await this.local.mkdir(path);
 			this.state.folders[path] = true;
 			this.markDirty();
@@ -656,12 +690,15 @@ export class SyncEngine {
 				this.markDirty();
 				return 'downloaded';
 			}
-			if (await this.remoteRmdirIfEmpty(path)) {
+			const left = await this.remoteRmdirIfEmpty(path);
+			if (left === 'removed') {
 				delete this.state.folders[path];
 				this.markDirty();
 				await this.journal({ t: 'del', p: path, d: true, ts: Date.now() });
 				return 'deleted-remote';
 			}
+			// only items this device excludes are left: they stay on the server, nothing to restore here
+			if (left === 'excluded') return 'none';
 			await this.assertNoCaseClash(path);
 			await this.local.mkdir(path); // remote got new content meanwhile
 			return 'downloaded';
@@ -673,13 +710,16 @@ export class SyncEngine {
 		return 'none';
 	}
 
-	/** Removes a remote folder when it holds nothing syncable (hidden/excluded leftovers are removed too). */
-	private async remoteRmdirIfEmpty(path: string): Promise<boolean> {
-		const inside = await this.r.scan(this.filter, path);
+	/**
+	 * Removes a remote folder holding nothing but hidden leftovers. Items excluded by this
+	 * device's own patterns belong to other devices and keep the folder alive.
+	 */
+	private async remoteRmdirIfEmpty(path: string): Promise<'removed' | 'excluded' | 'in-use'> {
+		const inside = await this.r.scan(new PathFilter([]), path);
 		inside.delete(path);
-		if (inside.size) return false;
+		if (inside.size) return [...inside.keys()].every((p) => this.filter.excluded(p)) ? 'excluded' : 'in-use';
 		await this.r.sftp.rmrf(this.r.abs(path));
-		return true;
+		return 'removed';
 	}
 
 	// ---------------------------------------------------------------- reconcile: trees
@@ -687,6 +727,10 @@ export class SyncEngine {
 	/** Reconciles everything under `under` ('' = whole vault). */
 	async syncScope(under: string, full: boolean): Promise<void> {
 		const started = Date.now();
+		const signal = this.connection.signal;
+		const alive = (): void => {
+			if (signal.aborted) throw disconnected();
+		};
 		const listing = await this.local.list();
 		const unreadable = new Set<string>();
 		const remote = await this.r.scan(this.filter, under, unreadable);
@@ -713,6 +757,7 @@ export class SyncEngine {
 			for (const p of [...folders]) if (unknown(p)) folders.delete(p);
 		}
 
+		alive();
 		// Mass-deletion guard (e.g. wrong remote dir, wiped vault).
 		this.noDeletes = false;
 		if (full) {
@@ -729,7 +774,11 @@ export class SyncEngine {
 			const limit = Math.max(20, Math.floor(known * 0.5));
 			for (const [side, count] of [['local', delLocal], ['remote', delRemote]] as const) {
 				if (count > limit) {
-					const ok = (await this.cb.confirmMassDelete?.(side, count, known)) ?? false;
+					const ok = await new Promise<boolean>((resolve, reject) => {
+						signal.addEventListener('abort', () => reject(disconnected()), { once: true });
+						Promise.resolve(this.cb.confirmMassDelete?.(side, count, known, signal) ?? false).then(resolve, reject);
+					});
+					alive();
 					if (!ok) {
 						this.log(`mass deletion of ${count} ${side} files refused: merging without deletions`);
 						this.noDeletes = true;
@@ -747,13 +796,13 @@ export class SyncEngine {
 			let next = 0;
 			const worker = async (): Promise<void> => {
 				while (next < order.length) {
+					alive();
 					const p = order[next++];
 					await this.guarded(
 						p,
 						() =>
 							this.reconcileFile(p, {
-								L: lFiles.get(p) ?? (lFolders.has(p) ? { type: 'folder', mtime: 0, size: 0 } : null),
-								R: remote.get(p) ?? null,
+									R: remote.get(p) ?? null,
 							}),
 						fresh,
 					);
@@ -761,7 +810,10 @@ export class SyncEngine {
 			};
 			await Promise.all(Array.from({ length: Math.min(SCAN_PARALLEL, order.length) }, worker));
 			const orderedFolders = [...folders].filter((p) => p !== '').sort((a, b) => depth(b) - depth(a) || a.localeCompare(b));
-			for (const p of orderedFolders) await this.guarded(p, () => this.reconcileFolder(p), fresh);
+			for (const p of orderedFolders) {
+				alive();
+				await this.guarded(p, () => this.reconcileFolder(p), fresh);
+			}
 		} finally {
 			this.noDeletes = false;
 		}
@@ -792,6 +844,7 @@ export class SyncEngine {
 			if (!this.filter.excluded(from)) await this.reconcileFile(from);
 			return;
 		}
+		await this.rebaseIgnoredChildren(from, to);
 		if (plain && this.state.folders[from]) {
 			const [Rfrom, Rto] = [await this.r.stat(from), await this.r.stat(to)];
 			if (Rfrom && Rfrom.type === 'folder' && !Rto) {
@@ -841,6 +894,7 @@ export class SyncEngine {
 			if (L && L.type === 'folder' && !Lto && !(await this.clashes(to, from))) {
 				await this.local.rename(from, to);
 				this.remapPrefix(from, to);
+				await this.rebaseIgnoredChildren(from, to);
 				// local mtimes can change on move for some adapters: refresh cheaply on next reconcile
 			}
 		}
@@ -866,6 +920,7 @@ export class SyncEngine {
 
 	private async doPoll(): Promise<void> {
 		const r = this.r;
+		const signal = this.connection.signal;
 		await this.heartbeatIfDue();
 		const journals = await r.listJournals();
 		const seen = new Set<string>();
@@ -882,7 +937,10 @@ export class SyncEngine {
 			if (!this.presence.has(j.deviceId)) await this.refreshPresence();
 			const { events, offset } = await r.readJournal(j.name, off);
 			this.journalOffsets.set(j.name, offset);
-			for (const ev of events) await this.guarded(ev.p, () => this.applyEvent(ev, this.presence.get(j.deviceId), j.deviceId));
+			for (const ev of events) {
+				if (signal.aborted) throw disconnected();
+				await this.guarded(ev.p, () => this.applyEvent(ev, this.presence.get(j.deviceId), j.deviceId));
+			}
 		}
 		for (const name of [...this.journalOffsets.keys()]) if (!seen.has(name)) this.journalOffsets.delete(name);
 		if (this.needsFullSync) {

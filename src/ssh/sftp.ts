@@ -119,6 +119,8 @@ export class Sftp {
 	private buf: Uint8Array = new Uint8Array(0);
 	private extensions = new Map<string, string>();
 	private closedErr?: Error;
+	/** called once when the channel stops working, even if the SSH connection stays up */
+	onClose?: (err: Error) => void;
 	private readonly chunk = 32 * 1024;
 	private readonly inflight = 32;
 
@@ -160,6 +162,7 @@ export class Sftp {
 	private fail(e: Error): void {
 		if (this.closedErr) return;
 		this.closedErr = e;
+		this.onClose?.(e);
 		for (const p of this.pending.values()) p.reject(e);
 		this.pending.clear();
 	}

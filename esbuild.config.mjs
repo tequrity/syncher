@@ -1,5 +1,5 @@
 import esbuild from 'esbuild';
-import builtins from 'builtin-modules';
+import { builtinModules } from 'module';
 import { readdirSync } from 'fs';
 
 const mode = process.argv[2];
@@ -26,7 +26,7 @@ if (mode === 'test') {
 		banner: { js: '/* Syncher — SSH/SFTP live sync for Obsidian. Bundled by esbuild. */' },
 		entryPoints: ['src/main.ts'],
 		bundle: true,
-		external: ['obsidian', 'electron', '@codemirror/*', '@lezer/*', ...builtins],
+		external: ['obsidian', 'electron', '@codemirror/*', '@lezer/*', ...builtinModules],
 		format: 'cjs',
 		target: 'es2020',
 		platform: 'browser',

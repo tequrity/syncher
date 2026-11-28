@@ -36,7 +36,10 @@ function globToRegExp(glob: string): RegExp {
 	let re = '';
 	for (let i = 0; i < glob.length; i++) {
 		const c = glob[i];
-		if (c === '*') {
+		if (glob.startsWith('**/', i)) {
+			re += '(?:.*/)?'; // zero or more folders
+			i += 2;
+		} else if (c === '*') {
 			if (glob[i + 1] === '*') {
 				re += '.*';
 				i++;

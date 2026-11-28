@@ -15,3 +15,9 @@ test('filter: hidden paths and user patterns', () => {
 		assert.ok(f.excluded(p), p);
 	for (const p of ['note.md', 'Privateer/x.md', 'a/b.md', 'tmp.md']) assert.ok(!f.excluded(p), p);
 });
+
+test('"**/" also matches zero folders', () => {
+	const f = new PathFilter(['**/*.tmp', 'a/**/b']);
+	for (const p of ['a.tmp', 'x/y/a.tmp', 'a/b', 'a/x/y/b']) assert.ok(f.excluded(p), p);
+	for (const p of ['a.md', 'ab', 'a/xb', 'c/a/b']) assert.ok(!f.excluded(p), p);
+});

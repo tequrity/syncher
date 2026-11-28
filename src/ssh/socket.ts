@@ -69,7 +69,7 @@ export function connectWebSocket(url: string, timeoutMs: number): Promise<Duplex
 		let closed = false;
 		const duplex: Duplex = {
 			write: (d) => {
-				if (ws.readyState === WebSocket.OPEN) ws.send(d as Uint8Array<ArrayBuffer>);
+				if (ws.readyState === WebSocket.OPEN) ws.send(d.slice()); // a copy backed by a plain ArrayBuffer
 			},
 			close: () => {
 				try {

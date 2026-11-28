@@ -494,3 +494,171 @@ scenario('a server folder synced by the plugin under its former name keeps its m
 	assert.match(moved.vault, /legacy-vault-id/);
 	return [a];
 });
+
+// ---------------------------------------------------------------- regressions (0.3.1)
+
+function within<T>(p: Promise<T>, ms = 8000): Promise<T> {
+	return Promise.race([p, new Promise<T>((_, no) => setTimeout(() => no(new Error('timed out')), ms).unref())]);
+}
+
+/** P (Permanent save) keeps `files` after Q deleted their folder; P ends up offline. */
+async function keptFolder(tag: string, files: string[]): Promise<Device[]> {
+	const [p, q] = await devices(tag, ['P', 'Q'], ['P']);
+	for (const f of files) await q.write(f, `old ${f}`, false);
+	await q.connect();
+	await p.connect();
+	await q.del('dir');
+	await q.idle();
+	await p.poll();
+	p.disconnect();
+	return [p, q];
+}
+
+scenario('Permanent save: a recreated note in a kept folder is not moved away and deleted', async () => {
+	const [p, q] = await keptFolder('kept-recreate', ['dir/k2.md']);
+	await q.write('dir/k2.md', 'new', false);
+	q.disconnect();
+	await q.connect();
+	await p.connect();
+	p.engine.requestFullSync();
+	await p.idle();
+	await q.poll();
+	assert.equal(await p.read('dir/k2.md'), 'new');
+	assert.equal(await q.read('dir/k2.md'), 'new');
+	assert.equal(await p.read('dir-1.old/k2.md'), 'old dir/k2.md');
+	return [p, q];
+});
+
+scenario('Permanent save: several new files under one kept folder all arrive', async () => {
+	const [p, q] = await keptFolder('kept-many', ['dir/k.md']);
+	const added = Array.from({ length: 6 }, (_, i) => `dir/n${i}.md`);
+	for (const f of added) await q.write(f, f, false);
+	q.disconnect();
+	await q.connect();
+	await p.connect();
+	p.engine.requestFullSync();
+	await p.idle();
+	await q.poll();
+	for (const f of added) {
+		assert.equal(await p.read(f), f);
+		assert.equal(await q.read(f), f);
+	}
+	assert.deepEqual(p.problems, []);
+	assert.equal(await p.read('dir-1.old/k.md'), 'old dir/k.md');
+	return [p, q];
+});
+
+scenario('Permanent save: renaming a folder does not resurrect kept files', async () => {
+	const [p, q] = await devices('kept-rename', ['P', 'Q'], ['P']);
+	await q.write('dir/old.md', 'old', false);
+	await q.write('dir/live.md', 'live', false);
+	await q.connect();
+	await p.connect();
+	await q.del('dir/old.md');
+	await q.idle();
+	await p.poll();
+	await p.mv('dir', 'archive');
+	await p.idle();
+	p.engine.requestFullSync();
+	await p.idle();
+	await q.poll();
+	assert.equal(await p.read('archive/old.md'), 'old');
+	assert.equal(await q.read('archive/old.md'), null);
+	assert.equal(await q.read('archive/live.md'), 'live');
+	return [p, q];
+});
+
+scenario('an edit made while a scan is running is not overwritten', async () => {
+	const [a, b] = await devices('mid-scan', ['A', 'B']);
+	await a.write('n.md', 'v1', false);
+	await a.connect();
+	await b.connect();
+	b.disconnect();
+	await a.write('n.md', 'from A');
+	await a.idle();
+	const list = b.fs.list.bind(b.fs);
+	b.fs.list = async () => {
+		const listing = await list();
+		b.fs.list = list;
+		await b.write('n.md', 'typed on B during the scan', false);
+		await b.write('fresh.md', 'created on B during the scan', false);
+		return listing;
+	};
+	await a.write('fresh.md', 'same name on A', false);
+	clock += 1000;
+	a.engine.localChanged('fresh.md');
+	await a.idle();
+	clock += 1000;
+	await b.connect();
+	assert.equal(await b.read('n.md'), 'typed on B during the scan');
+	assert.equal(await b.read('fresh.md'), 'created on B during the scan');
+	return [a, b];
+});
+
+scenario('deleting a folder keeps server files this device merely excludes', async () => {
+	const [a, b] = await devices('excluded', ['A', 'B']);
+	a.engine.setExclude(['*.pdf']);
+	await b.write('Docs/report.pdf', 'pdf', false);
+	await b.write('Docs/n.md', 'n', false);
+	await b.connect();
+	await a.connect();
+	await a.del('Docs');
+	await a.idle();
+	await b.poll();
+	a.engine.requestFullSync();
+	await a.idle();
+	await b.poll();
+	assert.equal(await b.read('Docs/report.pdf'), 'pdf');
+	assert.equal(await b.read('Docs/n.md'), null);
+	assert.equal(await a.fs.stat('Docs'), null);
+	return [a, b];
+});
+
+scenario('an unread change survives the sender reconnecting twice', async () => {
+	const [a, b] = await devices('journal', ['A', 'B']);
+	await a.connect();
+	await b.connect();
+	await a.write('late.md', 'late');
+	await a.idle();
+	for (let i = 0; i < 2; i++) {
+		a.disconnect();
+		await new Promise((r) => setTimeout(r, 5));
+		await a.connect();
+	}
+	await b.poll();
+	assert.equal(await b.read('late.md'), 'late');
+	return [a, b];
+});
+
+scenario('a disconnect releases a sync waiting for the mass-deletion answer', async () => {
+	const [a, b] = await devices('dialog', ['A', 'B']);
+	const names = Array.from({ length: 25 }, (_, i) => `m${i}.md`);
+	for (const f of names) await a.write(f, f, false);
+	await a.connect();
+	await b.connect();
+	b.disconnect();
+	for (const f of names) await a.del(f);
+	await a.idle();
+	let asked: () => void = () => undefined;
+	const shown = new Promise<void>((r) => (asked = r));
+	const cb = (b.engine as unknown as { cb: { confirmMassDelete: () => Promise<boolean> } }).cb;
+	cb.confirmMassDelete = () => (asked(), new Promise<boolean>(() => undefined));
+	const first = b.connect().then(() => 'resolved', () => 'rejected');
+	await within(shown);
+	b.disconnect();
+	assert.equal(await within(first), 'rejected');
+	cb.confirmMassDelete = async () => false;
+	await within(b.connect());
+	return [a, b];
+});
+
+test('closing the SFTP channel is reported to the owner', async (t) => {
+	if (!(await avail)) return t.skip('test sshd not reachable');
+	const c = await connect();
+	const s = await Sftp.open(c);
+	const seen: string[] = [];
+	s.onClose = (e) => seen.push(e.message);
+	c.close();
+	await new Promise((r) => setTimeout(r, 100));
+	assert.equal(seen.length, 1);
+});

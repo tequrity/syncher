@@ -1,6 +1,7 @@
 // LocalFs / Persistence on top of the Obsidian Vault API (works on desktop and mobile).
 
 import { App, TAbstractFile, TFile, TFolder, normalizePath } from 'obsidian';
+import { JsonFiles } from './sync/jsonfile';
 import { LocalFs, LocalStat, Persistence, SyncState } from './sync/types';
 import { parentOf } from './sync/paths';
 
@@ -110,10 +111,14 @@ export class ObsidianFs implements LocalFs {
 
 /** state.json (hash base) and sync_ignore.json in the plugin folder; never synced. */
 export class PluginPersistence implements Persistence {
+	private json: JsonFiles;
+
 	constructor(
-		private app: App,
+		app: App,
 		private dir: string,
-	) {}
+	) {
+		this.json = new JsonFiles(app.vault.adapter);
+	}
 
 	private p(name: string): string {
 		return normalizePath(`${this.dir}/${name}`);
@@ -121,21 +126,15 @@ export class PluginPersistence implements Persistence {
 
 	private async readJson<T>(name: string): Promise<T | null> {
 		try {
-			const a = this.app.vault.adapter;
-			if (!(await a.exists(this.p(name)))) return null;
-			return JSON.parse(await a.read(this.p(name))) as T;
+			return await this.json.read<T>(this.p(name));
 		} catch (e) {
 			console.error(`Syncher: cannot read ${name}`, e);
 			return null;
 		}
 	}
 
-	private async writeJson(name: string, v: unknown): Promise<void> {
-		const a = this.app.vault.adapter;
-		const tmp = this.p(`${name}.tmp`);
-		await a.write(tmp, JSON.stringify(v));
-		if (await a.exists(this.p(name))) await a.remove(this.p(name));
-		await a.rename(tmp, this.p(name));
+	private writeJson(name: string, v: unknown): Promise<void> {
+		return this.json.write(this.p(name), v);
 	}
 
 	loadState(): Promise<SyncState | null> {

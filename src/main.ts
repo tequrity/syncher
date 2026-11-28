@@ -72,7 +72,7 @@ export default class SyncherPlugin extends Plugin {
 				},
 				onStatus: (s, detail) => this.setStatus(s, detail),
 				log: (m) => console.debug(`Syncher: ${m}`),
-				confirmMassDelete: (side, count, total) => confirmModal(this.app, side, count, total),
+				confirmMassDelete: (side, count, total, signal) => confirmModal(this.app, side, count, total, signal),
 			},
 		);
 		await this.engine.init();
@@ -104,8 +104,8 @@ export default class SyncherPlugin extends Plugin {
 			if (this.settings.autoSync) void this.connect();
 		});
 		// Mobile suspends sockets in background: reconnect as soon as we're visible / online again.
-		this.registerDomEvent(document, 'visibilitychange', () => {
-			if (document.visibilityState === 'visible') this.kick();
+		this.registerDomEvent(activeDocument, 'visibilitychange', () => {
+			if (activeDocument.visibilityState === 'visible') this.kick();
 		});
 		this.registerDomEvent(window, 'online', () => this.kick());
 		this.restartTimers();
@@ -409,15 +409,16 @@ export default class SyncherPlugin extends Plugin {
 			client = opened.client;
 			if (stale()) return;
 			const own = client;
-			client.onClose = (err) => {
+			const lost = (err?: Error): void => {
 				if (this.client !== own) return;
-				this.client = undefined;
 				this.engine?.detach();
 				this.setStatus('offline', err?.message ?? '');
-				this.scheduleReconnect();
+				this.scheduleReconnect(); // closes the client
 			};
+			client.onClose = lost;
 			this.client = client;
 			const sftp = await Sftp.open(client);
+			sftp.onClose = lost; // the SFTP channel can end while SSH itself stays up
 			const store = await RemoteStore.open(sftp, opened.e.remoteDir, this.deviceId);
 			if (stale()) return;
 			this.backoff = 0;
@@ -469,7 +470,7 @@ export default class SyncherPlugin extends Plugin {
 	}
 }
 
-function confirmModal(app: App, side: 'local' | 'remote', count: number, total: number): Promise<boolean> {
+function confirmModal(app: App, side: 'local' | 'remote', count: number, total: number, signal?: AbortSignal): Promise<boolean> {
 	return new Promise((resolve) => {
 		const m = new Modal(app);
 		let answered = false;
@@ -493,6 +494,8 @@ function confirmModal(app: App, side: 'local' | 'remote', count: number, total: 
 		m.onClose = () => {
 			if (!answered) resolve(false);
 		};
+		// the connection dropped: the question is obsolete
+		signal?.addEventListener('abort', () => m.close(), { once: true });
 		m.open();
 	});
 }
