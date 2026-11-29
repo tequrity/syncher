@@ -53,7 +53,7 @@ stop() {
 	kill "$relay" 2>/dev/null || true
 	kill "$(cat /home/ci/.syncher-test/sshd.pid)" 2>/dev/null || true
 }
-trap 'code=$?; stop; (exit "$code"); report' EXIT
+trap 'code=$?; set +e; stop; (exit "$code"); report' EXIT
 sleep 2
 
 as_ci node esbuild.config.mjs test
