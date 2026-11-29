@@ -20,6 +20,7 @@ if (mode === 'test') {
 		external: ['obsidian'],
 		sourcemap: 'inline',
 		logLevel: 'warning',
+		loader: { '.py': 'text' },
 	});
 } else {
 	const ctx = await esbuild.context({
@@ -35,6 +36,7 @@ if (mode === 'test') {
 		treeShaking: true,
 		minify: prod,
 		outfile: 'main.js',
+		loader: { '.py': 'text' },
 	});
 	if (prod) {
 		await ctx.rebuild();

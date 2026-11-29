@@ -25,3 +25,27 @@
 .syncher-notice-lines {
 	white-space: pre-wrap;
 }
+
+.syncher-qr {
+	display: block;
+	margin: 0 auto;
+	width: min(300px, 100%);
+	height: auto;
+	image-rendering: pixelated;
+}
+
+.syncher-code {
+	text-align: center;
+	font-family: var(--font-monospace);
+	font-size: var(--font-ui-large);
+	letter-spacing: 0.15em;
+	user-select: text;
+}
+
+.syncher-pair-status:empty {
+	display: none;
+}
+
+.syncher-selectable {
+	user-select: text;
+}

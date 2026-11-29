@@ -1,3 +1,8 @@
+declare module '*.py' {
+	const text: string;
+	export default text;
+}
+
 declare module 'bcrypt-pbkdf' {
 	const mod: {
 		pbkdf(

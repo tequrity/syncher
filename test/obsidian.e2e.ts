@@ -17,63 +17,10 @@ import { RemoteStore } from '../src/sync/remote';
 import { SyncEngine } from '../src/sync/engine';
 import { TEST_HOST, TEST_PORT, TEST_USER, connect, serverAvailable, keyText } from './helpers';
 import { MemoryPersistence, NodeFs } from './nodefs';
+import { Cdp, PORT, sleep } from './cdp';
 
 const OBSIDIAN = process.env.SYNCHER_OBSIDIAN;
 const ROOT = resolve('.test-tmp/e2e');
-const PORT = 9333;
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-class Cdp {
-	private id = 0;
-	private waiters = new Map<number, (v: any) => void>();
-	constructor(private ws: WebSocket) {
-		ws.onmessage = (ev) => {
-			const m = JSON.parse(String(ev.data));
-			if (m.id && this.waiters.has(m.id)) {
-				this.waiters.get(m.id)!(m);
-				this.waiters.delete(m.id);
-			}
-		};
-	}
-	static async attach(): Promise<Cdp> {
-		for (let i = 0; i < 60; i++) {
-			try {
-				const list = (await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()) as any[];
-				const page = list.find((p) => p.type === 'page' && !String(p.url).startsWith('devtools'));
-				if (page) {
-					const ws = new WebSocket(page.webSocketDebuggerUrl);
-					await new Promise((r, j) => ((ws.onopen = r), (ws.onerror = j)));
-					return new Cdp(ws);
-				}
-			} catch {
-				/* not up yet */
-			}
-			await sleep(500);
-		}
-		throw new Error('Obsidian DevTools endpoint did not come up');
-	}
-	async eval<T = unknown>(expr: string): Promise<T> {
-		const id = ++this.id;
-		const p = new Promise<any>((r) => this.waiters.set(id, r));
-		this.ws.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression: `(async () => { ${expr} })()`, awaitPromise: true, returnByValue: true } }));
-		const m = await p;
-		if (m.result?.exceptionDetails) throw new Error(JSON.stringify(m.result.exceptionDetails));
-		return m.result?.result?.value as T;
-	}
-	async until<T>(expr: string, what: string, timeoutMs = 20000): Promise<T> {
-		const end = Date.now() + timeoutMs;
-		for (;;) {
-			const v = await this.eval<T>(expr);
-			if (v) return v;
-			if (Date.now() > end) throw new Error(`timeout waiting for ${what}`);
-			await sleep(300);
-		}
-	}
-	close(): void {
-		this.ws.close();
-	}
-}
 
 test('plugin syncs inside real Obsidian', async (t) => {
 	if (!OBSIDIAN) return t.skip('set SYNCHER_OBSIDIAN to the Obsidian executable');
@@ -97,6 +44,7 @@ test('plugin syncs inside real Obsidian', async (t) => {
 		JSON.stringify({ remoteDir, deviceName: 'E2E-Obsidian', pollSeconds: 1, debounceMs: 300 }),
 	);
 	await fs.writeFile(join(vault, '.obsidian', 'community-plugins.json'), JSON.stringify(['syncher']));
+	// Obsidian's default is the system trash; a container has none, which is how the deletion below once failed
 	await fs.writeFile(join(vault, 'Welcome.md'), 'local note');
 	const userData = join(ROOT, 'userdata');
 	await fs.mkdir(userData, { recursive: true });

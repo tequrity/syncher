@@ -71,7 +71,7 @@ export class ObsidianFs implements LocalFs {
 
 	async remove(p: string): Promise<void> {
 		const f = this.get(p);
-		if (f) await this.app.fileManager.trashFile(f);
+		if (f) await this.trash(f);
 	}
 
 	async rmdirIfEmpty(p: string): Promise<boolean> {
@@ -79,8 +79,19 @@ export class ObsidianFs implements LocalFs {
 		if (!f) return true;
 		if (!(f instanceof TFolder)) return false;
 		if (f.children.length) return false;
-		await this.app.fileManager.trashFile(f);
+		await this.trash(f);
 		return true;
+	}
+
+	/**
+	 * Moves an item to the trash the user chose in Obsidian. When the system trash is not available (e.g. a Linux
+	 * desktop without one), Obsidian only logs an error and the item stays — a later sync would then upload it again
+	 * and bring a deleted note back on every device. In that case it goes to the vault's own `.trash` instead.
+	 */
+	private async trash(f: TAbstractFile): Promise<void> {
+		await this.app.fileManager.trashFile(f).catch(() => undefined);
+		if (await this.vault.adapter.exists(f.path)) await this.vault.adapter.trashLocal(f.path);
+		if (await this.vault.adapter.exists(f.path)) throw new Error(`could not move to the trash: ${f.path}`);
 	}
 
 	async rename(from: string, to: string): Promise<void> {

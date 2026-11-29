@@ -1,0 +1,3 @@
+#!/bin/sh
+# Secrets and private details in the staged files. Installed by `npm install` (scripts/install-hooks.mjs).
+exec node scripts/check-secrets.mjs --staged

@@ -5,6 +5,7 @@
 **Live two-way sync of your Obsidian vault with a folder on your own server — over plain SSH.**
 No cloud, no subscription, no third party: just your notes, your devices and your server.
 
+[![CI](https://github.com/tequrity/syncher/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/tequrity/syncher/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/tequrity/syncher?sort=semver&label=release&color=7C3AED)](https://github.com/tequrity/syncher/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/tequrity/syncher/total?color=7C3AED)](https://github.com/tequrity/syncher/releases)
 [![License: MIT](https://img.shields.io/github/license/tequrity/syncher?color=blue)](LICENSE)
@@ -144,6 +145,9 @@ You now have two files: `syncher` (**private** — never share it) and `syncher.
 
 ### 1.3 Install the relay (only if you use a phone)
 
+> **You can skip this step:** [**Add a phone**](#-on-a-phone) installs the relay for you. The steps below are for
+> installing it as a system service yourself.
+
 Skip this if you only sync computers. On the server, from a copy of this repository:
 
 ```bash
@@ -252,20 +256,38 @@ Open **Settings → Syncher** (at the bottom of the left list). At the very top 
 9. Close the settings window. The status bar at the bottom shows **Syncher: syncing…** and then
    **Syncher: synced**. Done!
 
-### 📱 On an Android phone
+### 📱 On a phone
 
-1. Copy your **private** key file (`syncher`) to the phone (USB cable, a message to yourself, a cloud drive…).
-2. Fill in **Remote folder**, **Server address** and **SSH user** exactly as on the computer
-   (the **SSH port** is not used on the phone).
-3. **SSH key** → **Import key…** → **Choose file…** → pick the key file you copied → **Save**.
-   The key is now stored encrypted inside Obsidian — **delete the copied key file** from the phone's storage.
-   _Can't find it in the picker? Open the key file on a computer in a text editor, copy all of its text, paste it
-   into the big field of the import window and press **Save**._
-4. **Key passphrase** — only if the key has one.
-5. **WebSocket relay URL** — leave it **empty** if you installed the relay with the default settings
-   (it then uses `ws://<server address>:8022`).
-6. Press **Test connection** — you should see _"Connection OK: … via ws://…:8022, folder … is writable."_
-7. Close the settings. Syncing starts on its own. The first sync of a big vault takes a few minutes; keep Obsidian open.
+Set up one computer first (above) and let it sync once. Then:
+
+1. **On the computer:** **Settings → Syncher → Add a phone…** → give the phone a name → **Show QR code**.
+   The first time this also installs the relay on your server (no `sudo`). A QR code and a code like `7K2M-9QXD` appear.
+2. **On the phone:** create or open the vault to sync, install **Syncher** from Community plugins and enable it.
+3. Scan the QR code with the phone's camera and open the link in Obsidian.
+   _The camera does not offer to open it?_ Press **Copy link** on the computer, send the link to yourself, and on the
+   phone use **Settings → Syncher → Set up from a link → Paste link…**.
+4. Type the code from the computer's screen, check the server and folder shown, and press **Connect**. Done!
+
+<p align="center">
+  <img src="docs/screenshots/add-phone.png" alt="The Add a phone window with a QR code" width="620">
+</p>
+
+- **Do not send the link and the code together** — whoever has both can read and change your files on the server.
+- **Lost or sold a phone?** On the computer open **Add a phone…** and press **Remove** next to its name.
+- A phone's key allows file transfer (SFTP) only, not a shell. It can reach the files your server user can reach, so use
+  a separate server user if that matters to you.
+- The server needs Linux with `python3` and systemd user services. If the plugin shows a
+  `sudo loginctl enable-linger …` command, run it once on the server so the relay keeps running after you log out.
+- If a firewall on the server blocks the relay port (8022, or the next free one), the plugin says which port to allow.
+
+<details>
+<summary><b>Manual setup without "Add a phone"</b></summary>
+
+Install the relay (step 1.3), then on the phone fill in **Remote folder**, **Server address** and **SSH user** as on the
+computer, import a private key with **SSH key → Import key…** (delete the copied key file afterwards), leave **WebSocket
+relay URL** empty for `ws://<server address>:8022`, and press **Test connection**.
+
+</details>
 
 ### ✅ Check that everything works
 
@@ -284,7 +306,8 @@ Open **Settings → Syncher** (at the bottom of the left list). At the very top 
 - Commands (<kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>P</kbd> → type _Syncher_): **Sync now (full scan)**,
   **Reconnect**, **Pause / resume auto-sync**.
 - Files deleted by the sync go to the trash (system trash or `.trash`, as set in
-  **Settings → Files and links → Deleted files**).
+  **Settings → Files and links → Deleted files**). Where there is no system trash, they go to the vault's `.trash`
+  folder.
 - If a sync is about to delete more than half of your files (for example the server folder was emptied or you
   pointed the plugin at another folder), it **asks first**. Answering **No, restore them (merge)** keeps everything.
 - On a phone, Android cuts the connection when Obsidian goes to the background; the plugin reconnects and catches
@@ -384,6 +407,12 @@ On first start the plugin creates `.obsidian/plugins/syncher/syncher.config.json
 
 As required by the Obsidian developer policies:
 
+- **Listing the vault's files:** a sync plugin has to know every file to tell what is new, changed or deleted, so it
+  lists the whole vault (names, sizes, times and contents of files to be synced). This information goes only to your
+  server.
+- **On your server:** besides your vault folder the plugin writes only when you use **Add a phone**: one marked line per
+  phone in `~/.ssh/authorized_keys` (removed with **Remove**) and, if no relay exists, the relay script in
+  `~/.local/share/syncher/` with its systemd user service. The computer runs the commands needed to start it.
 - **Network use:** the plugin connects **only** to the SSH server you enter in its settings (directly on a
   computer, or through the relay address you enter / `ws://<server address>:8022` on a phone). It sends your vault
   files there and nowhere else. No other server is ever contacted.
@@ -468,13 +497,28 @@ npm install
 npm run build        # type-check + bundle main.js
 npm run release      # build + copy to dist/syncher (checks that all version numbers match CHANGELOG.md)
 npm test             # unit tests + integration tests against a real OpenSSH server (skipped when none is running)
+npm run check        # secrets and private details in every file git would commit
+bash scripts/lint.sh # the lint rules of the Obsidian community directory
 npm run e2e          # end-to-end test inside a real Obsidian (set SYNCHER_OBSIDIAN to its executable)
+
+# the same as CI, in a throw-away Docker container (nothing on your machine changes):
+npm run ci           # every test against a real SSH server; a skipped test is a failure
+npm run e2e:container  # real Obsidian: desktop, phone mode, upgrade from the previous release, screenshots
+npm run screenshots  # renew the images in docs/screenshots (fake data: notes.example.org, alice)
 ```
 
+- `npm install` also enables the git hooks in `scripts/hooks`: a commit or push with a private key, a token, a private
+  network address, an e-mail address or non-English text is refused, and so is a change under `src/` or `server/`
+  without a `CHANGELOG.md` entry (add `Docs-skip: <why>` to the message when nothing visible changed).
 - Integration tests use a throw-away user-mode sshd: `test/sshd/start-wsl-sshd.sh <keys dir> [port]`
   (`SYNCHER_TEST_SSH=host:port:user`, `SYNCHER_TEST_KEYS`, `SYNCHER_TEST_WS` for the relay test).
+  `test/ci.sh` sets all of that up and runs every test — it changes the system, so only in CI or a throw-away container.
+- CI on every push: build, the committed `dist/`, known vulnerabilities, secrets and private details, the version
+  rule (a change to the plugin raises the version), the directory lint rules and all tests. A release also runs the
+  end-to-end tests in a real Obsidian and attaches the screenshots of that build to the run.
 - Releases: bump the version in `manifest.json`, `package.json` and `versions.json`, add a `CHANGELOG.md` section,
-  then push a tag equal to the version — GitHub Actions builds and publishes the release.
+  then push a tag equal to the version — GitHub Actions checks everything again, builds, compares the files with
+  `dist/syncher` and publishes the release.
 
 Project layout: `src/ssh` — SSH/SFTP client, `src/sync` — sync engine, `src/*.ts` — Obsidian plugin layer,
 `server/` — relay and its installer, `test/` — tests, `docs/screenshots` — images used here.

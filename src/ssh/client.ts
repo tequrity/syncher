@@ -121,6 +121,10 @@ export class Channel {
 	private outQueue: Uint8Array[] = [];
 	closed = false;
 	onData: (d: Uint8Array) => void = () => undefined;
+	/** stderr of a command */
+	onStderr: (d: Uint8Array) => void = () => undefined;
+	/** exit status of a command, when the server reports one */
+	exitStatus?: number;
 	/** Called once; `err` is set when the whole SSH connection died. */
 	onClose: (err?: Error) => void = () => undefined;
 	openWaiter?: { resolve: () => void; reject: (e: Error) => void };
@@ -760,7 +764,9 @@ export class SshClient {
 			}
 			case MSG.CHANNEL_EXTENDED_DATA: {
 				r.u32();
-				ch.consumed(r.string().length);
+				const d = r.string();
+				ch.consumed(d.length);
+				ch.onStderr(d);
 				break;
 			}
 			case MSG.CHANNEL_EOF:
@@ -772,8 +778,10 @@ export class SshClient {
 				ch.onClose();
 				break;
 			case MSG.CHANNEL_REQUEST: {
-				r.text();
-				if (r.bool()) this.send(new Writer().byte(MSG.CHANNEL_FAILURE).u32(ch.remoteId).bytes());
+				const request = r.text();
+				const wantReply = r.bool();
+				if (request === 'exit-status') ch.exitStatus = r.u32();
+				if (wantReply) this.send(new Writer().byte(MSG.CHANNEL_FAILURE).u32(ch.remoteId).bytes());
 				break;
 			}
 			case MSG.CHANNEL_SUCCESS:
