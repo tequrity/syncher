@@ -57,4 +57,12 @@ jobs:
       - name: OpenSSH server
         run: sudo apt-get update -qq && sudo apt-get install -y -qq openssh-server openssh-client python3
       - name: All tests against a real SSH server, none skipped
-        run: sudo env "PATH=$PATH" CI=true bash test/ci.sh
+        # on failure the reason also becomes an annotation, readable on the run page without the log
+        run: |
+          set -o pipefail
+          if ! sudo env "PATH=$PATH" CI=true bash test/ci.sh 2>&1 | tee ci.log; then
+            reason=$({ grep -E -A14 '^ *not ok ' ci.log | grep -E 'not ok |error:|expected|actual|code:'; tail -n 25 ci.log; } | head -n 60)
+            reason=${reason//'%'/'%25'}
+            echo "::error title=Tests failed::${reason//$'\n'/'%0A'}"
+            exit 1
+          fi
