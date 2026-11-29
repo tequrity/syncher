@@ -6,11 +6,18 @@ import { defaultRelayUrl } from './relay-url';
 import { ObsidianFs, PluginPersistence } from './obsidian-fs';
 import { SecretBox } from './secrets';
 import { DEFAULT_SETTINGS, SyncherSettingTab, SyncherSettings } from './settings';
+import { fromBase64 } from './ssh/buffer';
 import { HostKeyInfo, HostKeyMismatchError, SshAuthError, SshClient } from './ssh/client';
 import { KeyPassphraseError, PrivateKey, parsePrivateKey } from './ssh/keys';
 import { Sftp } from './ssh/sftp';
 import { Duplex, connectTcp, connectWebSocket } from './ssh/socket';
 import { nodeNet } from './node';
+import { Phone, listPhones, removePhoneKey } from './pair/authorized';
+import { privateKeyText } from './pair/keygen';
+import { SETUP_ACTION, SetupData } from './pair/link';
+import { PhonesModal, SetupModal } from './pair/modals';
+import { PairError, PairResult, addPhone } from './pair/pair';
+import { installRelay } from './pair/relay';
 import { SyncEngine } from './sync/engine';
 import { RemoteStore } from './sync/remote';
 import { DeviceInfo, SyncStatus } from './sync/types';
@@ -97,6 +104,8 @@ export default class SyncherPlugin extends Plugin {
 				else this.disconnect();
 			},
 		});
+		this.addCommand({ id: 'add-phone', name: t('cmdAddPhone'), callback: () => this.openPhones() });
+		this.addCommand({ id: 'setup-from-link', name: t('cmdSetupLink'), callback: () => this.openSetup() });
 		this.setStatus('offline');
 
 		this.app.workspace.onLayoutReady(() => {
@@ -109,6 +118,14 @@ export default class SyncherPlugin extends Plugin {
 		});
 		this.registerDomEvent(window, 'online', () => this.kick());
 		this.restartTimers();
+		// obsidian://syncher-setup?d=… — what the QR code shown on the computer contains.
+		// Last and guarded: Obsidian throws when the action is still taken (the plugin being loaded
+		// twice), and that must never stop the syncing part of the start-up.
+		try {
+			this.registerObsidianProtocolHandler(SETUP_ACTION, (params) => this.openSetup(params.d));
+		} catch (e) {
+			console.warn('Syncher: setup links are not handled by this instance', e);
+		}
 	}
 
 	onunload(): void {
@@ -448,6 +465,77 @@ export default class SyncherPlugin extends Plugin {
 			if (stale() && client && this.client !== client) client.close();
 			if (this.connectingGen === gen) this.connectingGen = -1;
 		}
+	}
+
+	// ---------------------------------------------------------------- phones
+
+	openPhones(): void {
+		new PhonesModal(this.app, this).open();
+	}
+
+	openSetup(link?: string): void {
+		new SetupModal(this.app, this, link).open();
+	}
+
+	/** Runs `fn` over a short-lived connection of its own, so a running sync is not disturbed. */
+	private async withServer<T>(fn: (client: SshClient, e: ReturnType<SyncherPlugin['effective']>) => Promise<T>): Promise<T> {
+		const { client, e } = await this.openClient(false);
+		try {
+			return await fn(client, e);
+		} finally {
+			client.close();
+		}
+	}
+
+	addPhone(name: string, progress: (step: 'key' | 'relay' | 'install' | 'verify') => void): Promise<PairResult> {
+		if (!this.settings.hostKey) return Promise.reject(new PairError(t('pairConnectFirst')));
+		return this.withServer(async (client, e) => {
+			const store = await RemoteStore.open(await Sftp.open(client), e.remoteDir, this.deviceId);
+			return addPhone({
+				client,
+				host: e.host,
+				port: e.port,
+				user: e.username,
+				dir: store.root,
+				relayUrl: this.settings.relayUrl || this.config.cfg.relayUrl || '',
+				hostKey: this.settings.hostKey,
+				name,
+				openWebSocket: (url) => connectWebSocket(url, 8000),
+				installRelay,
+				progress,
+			});
+		});
+	}
+
+	listPhones(): Promise<Phone[]> {
+		return this.withServer(async (client) => listPhones(await Sftp.open(client)));
+	}
+
+	async removePhone(id: string): Promise<void> {
+		await this.withServer(async (client) => removePhoneKey(await Sftp.open(client), id));
+	}
+
+	/** Takes over the connection settings and the key from a setup link, then connects. */
+	async applySetup(data: SetupData): Promise<void> {
+		this.disconnect();
+		Object.assign(this.settings, {
+			host: data.host,
+			port: data.port,
+			username: data.user,
+			remoteDir: data.dir,
+			relayUrl: data.relay,
+			hostKey: data.hostKey,
+			keyDataEnc: this.secrets.seal('keyDataEnc', privateKeyText(fromBase64(data.seed), data.name)),
+			keyPassEnc: '',
+			passwordEnc: '',
+			keyFile: '',
+			transport: 'auto',
+			autoSync: true,
+			deviceName: this.settings.deviceName || data.name,
+		});
+		await this.saveSettings();
+		this.engine?.setDeviceName(this.deviceName());
+		await this.reconnect();
 	}
 
 	/** Checks everything a sync needs: transport, host key, login, SFTP, remote folder and write access. */

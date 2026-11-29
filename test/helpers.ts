@@ -46,7 +46,8 @@ export async function withSftp<T>(fn: (s: Sftp, c: SshClient) => Promise<T>, ext
 
 export async function serverAvailable(): Promise<boolean> {
 	try {
-		const s = await connectTcp(net, TEST_HOST, TEST_PORT, 2000);
+		// generous: synchronous key derivation in sibling tests can block the event loop for seconds
+		const s = await connectTcp(net, TEST_HOST, TEST_PORT, 15000);
 		s.close();
 		return true;
 	} catch {

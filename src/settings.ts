@@ -276,6 +276,32 @@ export class SyncherSettingTab extends PluginSettingTab {
 			},
 			{
 				type: 'group',
+				heading: t('secPhones'),
+				items: [
+					{
+						name: t('fAddPhone'),
+						desc: t('fAddPhoneDesc'),
+						visible: () => !Platform.isMobile,
+						render: (setting) => {
+							setting.addButton((b) =>
+								b
+									.setButtonText(t('bAddPhone'))
+									.setCta()
+									.onClick(() => p.openPhones()),
+							);
+						},
+					},
+					{
+						name: t('fSetupLink'),
+						desc: t('fSetupLinkDesc'),
+						render: (setting) => {
+							setting.addButton((b) => b.setButtonText(t('bSetupLink')).onClick(() => p.openSetup()));
+						},
+					},
+				],
+			},
+			{
+				type: 'group',
 				heading: t('secDevice'),
 				items: [
 					{

@@ -1,6 +1,6 @@
 {
   "name": "syncher",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Obsidian plugin: live SSH/SFTP vault sync between devices (Windows, Linux, Android)",
   "main": "main.js",
   "private": true,
@@ -23,7 +23,8 @@
     "@noble/ciphers": "^2.4.0",
     "@noble/curves": "^2.4.0",
     "@noble/hashes": "^2.4.0",
-    "bcrypt-pbkdf": "^1.0.2"
+    "bcrypt-pbkdf": "^1.0.2",
+    "uqr": "^0.1.3"
   },
   "author": "Mr.Racoon",
   "repository": {

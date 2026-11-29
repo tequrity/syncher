@@ -9,6 +9,23 @@ and a section of this file; `npm run release` refuses to build when they disagre
 shown in the plugin settings header ("Obsyncher vX.Y.Z") and in the status bar tooltip, and every device
 publishes its version so the others can see it under "Devices seen on the server".
 
+## [0.4.0] — 2026-11-29
+
+### Added
+- **Add a phone** (Settings → Syncher, or the command of the same name): a QR code and a one-time code set up a phone —
+  no key files to copy, no addresses to type. Each phone gets its own key, limited to file transfer (SFTP), and can be
+  removed again from the same window.
+- If the server has no relay yet, the computer installs it for your server user as a systemd user service — **no
+  `sudo`**. An existing relay is reused; a busy port is skipped. The phone's way in is tested before the code is shown.
+- **Set up from a link** on the new device, for cameras that cannot open `obsidian://` links.
+
+### Changed
+- Every push and pull request on GitHub is now checked: build, the committed `dist/`, known vulnerabilities, the
+  Obsidian directory lint rules and all tests against a real SSH server. A release is published only when all of it
+  passes, and a skipped test counts as a failure.
+- README: phone setup rewritten around "Add a phone"; Disclosures explain what is written on the server and why the
+  plugin lists the vault's files. The manual relay setup still works.
+
 ## [0.3.1] — 2026-11-29
 
 ### Fixed

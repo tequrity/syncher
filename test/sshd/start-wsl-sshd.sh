@@ -22,7 +22,7 @@ HostKey $BASE/host_ed25519
 HostKey $BASE/host_ecdsa
 HostKey $BASE/host_rsa
 PidFile $BASE/sshd.pid
-AuthorizedKeysFile $BASE/authorized_keys
+AuthorizedKeysFile $BASE/authorized_keys %h/.ssh/authorized_keys
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 UsePAM no
