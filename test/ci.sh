@@ -40,10 +40,17 @@ sleep 2
 
 as_ci node esbuild.config.mjs test
 log=$(mktemp)
+status=0
 as_ci env SYNCHER_TEST_SSH=127.0.0.1:2299:ci SYNCHER_TEST_HOME_KEYS=1 \
-	sh -c 'node --test --test-reporter=tap test-dist/*.test.cjs' | tee "$log"
-if ! grep -qx '# skipped 0' "$log"; then
-	echo "tests were skipped:" >&2
-	grep '# SKIP' "$log" >&2 || true
-	exit 1
-fi
+	sh -c 'node --test --test-reporter=tap test-dist/*.test.cjs' | tee "$log" || status=$?
+if [ "$status" = 0 ] && grep -qx '# skipped 0' "$log"; then exit 0; fi
+
+# One annotation with the reason, readable on the run page without opening the log.
+reason=$({
+	node --version
+	grep -E -A14 '^ *not ok ' "$log" | grep -E 'not ok |error:|expected|actual|code:|  at ' || true
+	grep -E '# SKIP' "$log" || true
+} | head -60)
+reason=${reason//'%'/'%25'}
+echo "::error title=Tests failed or were skipped::${reason//$'\n'/'%0A'}"
+exit 1
