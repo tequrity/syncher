@@ -1,0 +1,3 @@
+#!/bin/sh
+# Every commit about to be pushed; private files never go to GitHub. $2 is the remote URL.
+exec node scripts/check-secrets.mjs --push "$2"

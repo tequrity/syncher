@@ -1,0 +1,48 @@
+# End-to-end tests in a real Obsidian (desktop, phone mode, upgrade from the previous release) and the README
+# screenshots. Runs before every release, or by hand (Actions → E2E → Run workflow); about ten minutes.
+name: E2E
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the previous release's build for the upgrade test
+      # the same throw-away ubuntu:24.04 container as `npm run e2e:container` on a developer machine
+      - name: Real Obsidian, none skipped
+        run: bash scripts/e2e-container.sh
+      - name: Why the tests failed
+        if: failure()
+        run: |
+          {
+            echo '### End-to-end tests failed'
+            echo '```'
+            grep -E -A14 '^ *not ok ' e2e.log | head -n 80 || true
+            echo '…'
+            tail -n 60 e2e.log || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Screenshots of this build (for review)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screenshots
+          path: .test-tmp/screenshots/*.png
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Keep the test log
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-log
+          path: e2e.log
+          retention-days: 14

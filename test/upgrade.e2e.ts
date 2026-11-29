@@ -1,6 +1,6 @@
 // Upgrade from an older build inside a real Obsidian, plus behaviour only the real app shows.
 //
-//   SYNCHER_OBSIDIAN=<Obsidian> SYNCHER_OLD_PLUGIN=<folder with the 0.3.0 main.js, manifest.json, styles.css> \
+//   SYNCHER_OBSIDIAN=<Obsidian> SYNCHER_OLD_PLUGIN=<folder with an older release's main.js, manifest.json, styles.css> \
 //   node --test test-dist/upgrade.e2e.cjs      (needs the test sshd and a relay on ws://127.0.0.1:8023)
 
 import { test } from 'node:test';
@@ -19,7 +19,7 @@ const OBSIDIAN = process.env.SYNCHER_OBSIDIAN;
 const ROOT = resolve('.test-tmp/up');
 const OLD = process.env.SYNCHER_OLD_PLUGIN;
 
-test('0.3.0 -> new version in real Obsidian, changed behaviour, phone mode through the relay', { skip: !OBSIDIAN || !OLD }, async () => {
+test('an older release -> new version in real Obsidian, changed behaviour, phone mode through the relay', { skip: !OBSIDIAN || !OLD }, async () => {
 	assert.ok(await serverAvailable());
 	const c0 = await connect();
 	const s0 = await Sftp.open(c0);
@@ -86,7 +86,7 @@ test('0.3.0 -> new version in real Obsidian, changed behaviour, phone mode throu
 		const before = JSON.parse(await fs.readFile(stateFile, 'utf8'));
 		const dataBefore = JSON.parse(await fs.readFile(join(pluginDir, 'data.json'), 'utf8'));
 		await stop();
-		step('0.3.0 installed, synced, closed');
+		step('older release installed, synced, closed');
 
 		await install('.');
 		await start();

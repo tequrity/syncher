@@ -4,3 +4,16 @@ test-dist/
 data.json
 *.log
 .test-tmp/
+
+# Never committed: secrets, signing keys, local tool and editor settings, build output
+.env
+.env.*
+!.env.example
+secrets/
+*.jks
+*.keystore
+*.p12
+*.pfx
+# hidden folders at the top are local tool and editor settings (the CI folders start with f and g)
+/.[!fg]*/
+builds/

@@ -1,0 +1,3 @@
+#!/bin/sh
+# The commit message: no secrets or generated-content trailers; visible changes need a CHANGELOG entry.
+node scripts/check-secrets.mjs --message "$1" && exec node scripts/check-docs.mjs "$1"

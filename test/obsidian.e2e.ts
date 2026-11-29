@@ -44,6 +44,7 @@ test('plugin syncs inside real Obsidian', async (t) => {
 		JSON.stringify({ remoteDir, deviceName: 'E2E-Obsidian', pollSeconds: 1, debounceMs: 300 }),
 	);
 	await fs.writeFile(join(vault, '.obsidian', 'community-plugins.json'), JSON.stringify(['syncher']));
+	// Obsidian's default is the system trash; a container has none, which is how the deletion below once failed
 	await fs.writeFile(join(vault, 'Welcome.md'), 'local note');
 	const userData = join(ROOT, 'userdata');
 	await fs.mkdir(userData, { recursive: true });

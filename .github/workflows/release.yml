@@ -2,6 +2,10 @@
 # The tag must equal the version in manifest.json (Obsidian and BRAT look for exactly that).
 name: Release
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 on:
   push:
     tags:
@@ -11,12 +15,15 @@ permissions:
   contents: read
 
 jobs:
-  # nothing is published unless build, lint and tests pass on the tagged commit
+  # nothing is published unless build, checks, lint, all tests and the end-to-end tests pass on the tagged commit
   ci:
     uses: ./.github/workflows/ci.yml
 
+  e2e:
+    uses: ./.github/workflows/e2e.yml
+
   release:
-    needs: ci
+    needs: [ci, e2e]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -42,6 +49,12 @@ jobs:
         run: |
           npm ci
           npm run release
+
+      - name: The release files are the committed dist/syncher
+        run: |
+          for f in main.js manifest.json styles.css; do
+            cmp "$f" "dist/syncher/$f" || { echo "::error title=Build differs::$f is not the committed dist/syncher/$f"; exit 1; }
+          done
 
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2

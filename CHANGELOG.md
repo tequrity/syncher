@@ -6,8 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 The plugin has exactly one version, kept identical in `manifest.json`, `package.json`, `versions.json`
 and a section of this file; `npm run release` refuses to build when they disagree. The installed version is
-shown in the plugin settings header ("Obsyncher vX.Y.Z") and in the status bar tooltip, and every device
+shown in the plugin settings header ("Syncher vX.Y.Z") and in the status bar tooltip, and every device
 publishes its version so the others can see it under "Devices seen on the server".
+
+## [0.4.1] — 2026-11-29
+
+### Fixed
+- A note deleted on another device stayed on a computer without a system trash (some Linux desktops), and the next
+  full sync uploaded it again — so it came back everywhere. Such deletions now go to the vault's `.trash` folder.
+
+### Changed
+- Development and release process (no change for users): every test now runs in the same throw-away container on
+  CI and on developer machines (`npm run ci`); releases also run the end-to-end tests in a real Obsidian; git hooks
+  and CI refuse secrets and private details; screenshots are made by a test.
+- README screenshots renewed for 0.4.1 (desktop settings, devices and a deletion pop-up, adding a phone, the
+  phone settings).
 
 ## [0.4.0] — 2026-11-29
 
@@ -20,11 +33,15 @@ publishes its version so the others can see it under "Devices seen on the server
 - **Set up from a link** on the new device, for cameras that cannot open `obsidian://` links.
 
 ### Changed
-- Every push and pull request on GitHub is now checked: build, the committed `dist/`, known vulnerabilities, the
-  Obsidian directory lint rules and all tests against a real SSH server. A release is published only when all of it
-  passes, and a skipped test counts as a failure.
+- Every push and pull request on GitHub is now checked: build, the committed `dist/`, known vulnerabilities, secrets
+  and private details, the version (a changed plugin needs a new one), the Obsidian directory lint rules and all tests
+  against a real SSH server in a throw-away container — the same one `npm run ci` starts on your machine. A release is
+  published only when all of it and the end-to-end tests in a real Obsidian pass (desktop, phone mode, upgrade from
+  the previous release); a skipped test counts as a failure, and the release files must equal `dist/syncher`.
 - README: phone setup rewritten around "Add a phone"; Disclosures explain what is written on the server and why the
-  plugin lists the vault's files. The manual relay setup still works.
+  plugin lists the vault's files. The manual relay setup still works. Screenshots renewed for this version.
+- Development: `npm install` now enables git hooks that refuse secrets, private addresses and other private details,
+  and a change to the plugin without a CHANGELOG entry; `npm run check` runs the same scan over the whole tree.
 
 ## [0.3.1] — 2026-11-29
 

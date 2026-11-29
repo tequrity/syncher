@@ -1,4 +1,5 @@
-# Checks every push and pull request; the release workflow runs the same jobs before publishing.
+# Checks every push and pull request, and once a week (new vulnerabilities, outdated dependencies).
+# The release workflow runs the same jobs, plus the end-to-end tests, before publishing.
 name: CI
 
 on:
@@ -6,11 +7,18 @@ on:
     branches:
       - '**'
   pull_request:
+  schedule:
+    - cron: '17 5 * * 1'
   workflow_dispatch:
   workflow_call:
 
 permissions:
   contents: read
+
+# a newer push to the same branch makes the older run pointless
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -21,6 +29,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
+          cache: npm
       - run: npm ci
       - name: Build and check versions
         run: npm run release
@@ -28,11 +37,38 @@ jobs:
         run: |
           if [ -n "$(git status --porcelain -- dist)" ]; then
             git status --short -- dist
-            echo "dist/ is out of date: run 'npm run release' and commit the result" >&2
+            echo "::error title=dist/ is out of date::run 'npm run release' and commit the result"
             exit 1
           fi
       - name: Known vulnerabilities in shipped dependencies
         run: npm audit --omit=dev --audit-level=high
+      - name: Outdated dependencies (information only)
+        run: |
+          { echo '### Outdated dependencies'; echo '```'; npm outdated || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # tags and history: version rule, commit messages
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: No secrets or private details in the files
+        run: npm run -s check
+      - name: No secrets, generated-content traces or personal e-mails in the new commits
+        env:
+          BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          zero=0000000000000000000000000000000000000000
+          before=${BEFORE:-$zero}
+          git cat-file -e "$before^{commit}" 2>/dev/null || before=$zero
+          echo "refs/heads/x $HEAD_SHA refs/heads/x $before" | node scripts/check-secrets.mjs --push ''
+      - name: One version everywhere, raised when the plugin changed
+        run: node scripts/check-version.mjs
 
   lint:
     runs-on: ubuntu-24.04
@@ -50,20 +86,26 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 22
-      - run: npm ci
-      - name: OpenSSH server
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq openssh-server openssh-client python3
+      # the same throw-away ubuntu:24.04 container as `npm run ci` on a developer machine
       - name: All tests against a real SSH server, none skipped
-        # on failure the reason also becomes an annotation, readable on the run page without the log
+        run: bash scripts/ci-container.sh
+      - name: Why the tests failed
+        if: failure()
         run: |
-          set -o pipefail
-          if ! sudo env "PATH=$PATH" CI=true bash test/ci.sh 2>&1 | tee ci.log; then
-            # head closes the pipe early, which must not end the step before the annotation
-            reason=$({ grep -E -A14 '^ *not ok ' ci.log | grep -E 'not ok |error:|expected|actual|code:'; tail -n 25 ci.log; } | head -n 60 || true)
-            reason=${reason//'%'/'%25'}
-            echo "::error title=Tests failed::${reason//$'\n'/'%0A'}"
-            exit 1
-          fi
+          {
+            echo '### Tests failed'
+            echo '```'
+            grep -E -A14 '^ *not ok ' ci.log | head -n 80 || true
+            echo '…'
+            tail -n 40 ci.log || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          first=$(grep -m1 -E '^ *not ok |error|Error' ci.log || tail -n 1 ci.log || true)
+          echo "::error title=Tests failed::${first//[$'\r\n%']/ }"
+      - name: Keep the test log
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-log
+          path: ci.log
+          retention-days: 14

@@ -40,18 +40,22 @@ export class Cdp {
 		this.ws.send(JSON.stringify({ id, method, params }));
 		return (await p).result as T;
 	}
-	async eval<T = unknown>(expr: string): Promise<T> {
+	async eval<T = unknown>(expr: string, timeoutMs = 60000): Promise<T> {
 		const id = ++this.id;
 		const p = new Promise<any>((r) => this.waiters.set(id, r));
 		this.ws.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression: `(async () => { ${expr} })()`, awaitPromise: true, returnByValue: true } }));
-		const m = await p;
+		// a page whose renderer is gone never answers: fail instead of waiting forever
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const late = new Promise<never>((_, j) => (timer = setTimeout(() => j(new Error(`Obsidian did not answer within ${timeoutMs} ms: ${expr.slice(0, 80)}`)), timeoutMs)));
+		const m = await Promise.race([p, late]).finally(() => clearTimeout(timer));
 		if (m.result?.exceptionDetails) throw new Error(JSON.stringify(m.result.exceptionDetails));
 		return m.result?.result?.value as T;
 	}
 	async until<T>(expr: string, what: string, timeoutMs = 20000): Promise<T> {
 		const end = Date.now() + timeoutMs;
 		for (;;) {
-			const v = await this.eval<T>(expr);
+			// a page that reloads (e.g. mobile emulation) never answers: count that as "not yet"
+			const v = await this.eval<T>(expr, 10000).catch(() => undefined as T);
 			if (v) return v;
 			if (Date.now() > end) throw new Error(`timeout waiting for ${what}`);
 			await sleep(300);

@@ -7,7 +7,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cp -r src manifest.json package.json package-lock.json tsconfig.json eslint.config.mjs LICENSE "$tmp/"
 cd "$tmp"
-npm ci --no-audit --no-fund --loglevel=error
+npm ci --ignore-scripts --no-audit --no-fund --loglevel=error # no git hooks in a temp copy
 npm install --no-save --no-audit --no-fund --loglevel=error \
 	eslint@9.39.5 eslint-plugin-obsidianmd@0.6.0 typescript-eslint@8.74.0 typescript@5.9.3
 npx eslint --max-warnings 0 src

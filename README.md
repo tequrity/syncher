@@ -306,7 +306,8 @@ relay URL** empty for `ws://<server address>:8022`, and press **Test connection*
 - Commands (<kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>P</kbd> → type _Syncher_): **Sync now (full scan)**,
   **Reconnect**, **Pause / resume auto-sync**.
 - Files deleted by the sync go to the trash (system trash or `.trash`, as set in
-  **Settings → Files and links → Deleted files**).
+  **Settings → Files and links → Deleted files**). Where there is no system trash, they go to the vault's `.trash`
+  folder.
 - If a sync is about to delete more than half of your files (for example the server folder was emptied or you
   pointed the plugin at another folder), it **asks first**. Answering **No, restore them (merge)** keeps everything.
 - On a phone, Android cuts the connection when Obsidian goes to the background; the plugin reconnects and catches
@@ -496,14 +497,28 @@ npm install
 npm run build        # type-check + bundle main.js
 npm run release      # build + copy to dist/syncher (checks that all version numbers match CHANGELOG.md)
 npm test             # unit tests + integration tests against a real OpenSSH server (skipped when none is running)
+npm run check        # secrets and private details in every file git would commit
 bash scripts/lint.sh # the lint rules of the Obsidian community directory
 npm run e2e          # end-to-end test inside a real Obsidian (set SYNCHER_OBSIDIAN to its executable)
+
+# the same as CI, in a throw-away Docker container (nothing on your machine changes):
+npm run ci           # every test against a real SSH server; a skipped test is a failure
+npm run e2e:container  # real Obsidian: desktop, phone mode, upgrade from the previous release, screenshots
+npm run screenshots  # renew the images in docs/screenshots (fake data: notes.example.org, alice)
 ```
 
+- `npm install` also enables the git hooks in `scripts/hooks`: a commit or push with a private key, a token, a private
+  network address, an e-mail address or non-English text is refused, and so is a change under `src/` or `server/`
+  without a `CHANGELOG.md` entry (add `Docs-skip: <why>` to the message when nothing visible changed).
 - Integration tests use a throw-away user-mode sshd: `test/sshd/start-wsl-sshd.sh <keys dir> [port]`
   (`SYNCHER_TEST_SSH=host:port:user`, `SYNCHER_TEST_KEYS`, `SYNCHER_TEST_WS` for the relay test).
+  `test/ci.sh` sets all of that up and runs every test — it changes the system, so only in CI or a throw-away container.
+- CI on every push: build, the committed `dist/`, known vulnerabilities, secrets and private details, the version
+  rule (a change to the plugin raises the version), the directory lint rules and all tests. A release also runs the
+  end-to-end tests in a real Obsidian and attaches the screenshots of that build to the run.
 - Releases: bump the version in `manifest.json`, `package.json` and `versions.json`, add a `CHANGELOG.md` section,
-  then push a tag equal to the version — GitHub Actions builds and publishes the release.
+  then push a tag equal to the version — GitHub Actions checks everything again, builds, compares the files with
+  `dist/syncher` and publishes the release.
 
 Project layout: `src/ssh` — SSH/SFTP client, `src/sync` — sync engine, `src/*.ts` — Obsidian plugin layer,
 `server/` — relay and its installer, `test/` — tests, `docs/screenshots` — images used here.
